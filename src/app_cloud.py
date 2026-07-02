@@ -189,9 +189,17 @@ with col_cam:
     st.caption("Allow camera access when prompted by your browser.")
 
     # WebRTC streamer — works on cloud!
-    # STUN server helps establish peer connection through firewalls
+    # Multiple STUN servers help establish peer connection through diverse firewalls/NATs
     RTC_CONFIGURATION = {
-        "iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]
+        "iceServers": [
+            {"urls": ["stun:stun.l.google.com:19302"]},
+            {"urls": ["stun:stun1.l.google.com:19302"]},
+            {"urls": ["stun:stun2.l.google.com:19302"]},
+            {"urls": ["stun:stun3.l.google.com:19302"]},
+            {"urls": ["stun:stun4.l.google.com:19302"]},
+            {"urls": ["stun:stun.services.mozilla.com"]},
+            {"urls": ["stun:stun.ekiga.net"]},
+        ]
     }
 
     ctx = webrtc_streamer(
