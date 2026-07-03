@@ -173,7 +173,7 @@ cd EdgeGesture-HCI
 venv\Scripts\python.exe -m streamlit run src/app.py
 ```
 
-Opens at **http://localhost:8501**
+Opens at **https://huggingface.co/spaces/labhanshgoyal/EdgeGesture-HCI**
 
 ### How to Use
 
