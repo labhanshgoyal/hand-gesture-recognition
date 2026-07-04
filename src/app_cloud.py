@@ -1,7 +1,7 @@
 """
 EdgeGesture-HCI — Cloud Deployment Version
 Uses streamlit-webrtc for browser-based webcam streaming.
-Works on Streamlit Community Cloud, Hugging Face Spaces, etc.
+Works on Hugging Face Spaces with TURN server relay.
 """
 
 import streamlit as st
@@ -12,7 +12,6 @@ import numpy as np
 import os
 import sys
 import threading
-from collections import deque
 
 # ─── Path Setup ───────────────────────────────────────────────
 SRC_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -20,7 +19,7 @@ BASE_DIR = os.path.dirname(SRC_DIR)
 sys.path.insert(0, SRC_DIR)
 sys.path.insert(0, BASE_DIR)
 
-from config import GESTURE_LABELS, GESTURE_TO_COMMAND, COLORS, MEDIAPIPE_CONFIG
+from config import GESTURE_LABELS, GESTURE_TO_COMMAND, MEDIAPIPE_CONFIG
 from hand_tracker import HandTracker
 from gesture_classifier import GestureClassifier
 
@@ -43,10 +42,9 @@ classifier = load_classifier()
 
 # ─── WebRTC Video Processor ──────────────────────────────────
 class GestureProcessor(VideoProcessorBase):
-    """Processes each video frame: detect hand → classify gesture → draw overlay."""
+    """Processes each video frame: detect hand -> classify gesture -> draw overlay."""
 
     def __init__(self):
-        # Each WebRTC session gets its own tracker (thread-safe)
         self.tracker = HandTracker(
             max_hands=MEDIAPIPE_CONFIG["max_num_hands"],
             detection_conf=MEDIAPIPE_CONFIG["min_detection_confidence"],
@@ -61,7 +59,7 @@ class GestureProcessor(VideoProcessorBase):
     def recv(self, frame: av.VideoFrame) -> av.VideoFrame:
         """Process a single video frame from the browser webcam."""
         img = frame.to_ndarray(format="bgr24")
-        img = cv2.flip(img, 1)  # Mirror effect
+        img = cv2.flip(img, 1)
 
         # Step 1: Detect hand landmarks
         results = self.tracker.process_frame(img)
@@ -106,72 +104,44 @@ class GestureProcessor(VideoProcessorBase):
         return av.VideoFrame.from_ndarray(img, format="bgr24")
 
 
-# ─── Custom CSS ───────────────────────────────────────────────
-st.markdown(f"""
-<style>
-    .main-title {{
-        text-align: center;
-        font-size: 2.5rem;
-        font-weight: bold;
-        color: {COLORS['accent_green']};
-        margin-bottom: 0.5rem;
-    }}
-    .subtitle {{
-        text-align: center;
-        color: grey;
-        margin-bottom: 1.5rem;
-    }}
-    .gesture-box {{
-        text-align: center;
-        padding: 20px;
-        border-radius: 15px;
-        background: linear-gradient(135deg, {COLORS['bg_secondary']}, {COLORS['accent_blue']});
-        border: 2px solid {COLORS['accent_green']};
-        margin: 10px 0;
-    }}
-    .gesture-label {{
-        font-size: 2rem;
-        font-weight: bold;
-        color: {COLORS['accent_green']};
-    }}
-    .command-text {{
-        font-size: 1.2rem;
-        color: {COLORS['accent_yellow']};
-    }}
-    .status-idle {{
-        color: {COLORS['text_secondary']};
-        font-size: 1.2rem;
-    }}
-    .status-active {{
-        color: {COLORS['accent_green']};
-        animation: pulse 1s infinite;
-    }}
-    @keyframes pulse {{
-        0%, 100% {{ opacity: 1; }}
-        50% {{ opacity: 0.5; }}
-    }}
-    .info-card {{
-        padding: 15px;
-        border-radius: 10px;
-        background: {COLORS['bg_secondary']};
-        border: 1px solid {COLORS['accent_blue']};
-        margin: 8px 0;
-    }}
-</style>
-""", unsafe_allow_html=True)
+# ─── TURN/STUN Configuration ─────────────────────────────────
+def get_ice_servers():
+    """Build ICE servers list. Uses TURN credentials from environment if available."""
+    ice_servers = [
+        {"urls": ["stun:stun.l.google.com:19302"]},
+        {"urls": ["stun:stun1.l.google.com:19302"]},
+        {"urls": ["stun:stun2.l.google.com:19302"]},
+    ]
 
-# ─── Title ────────────────────────────────────────────────────
-st.markdown('<div class="main-title">🚀 EdgeGesture-HCI</div>', unsafe_allow_html=True)
-st.markdown('<p class="subtitle">Real-Time Contactless Gesture Control for Space Missions | ISRO × MANIT Bhopal</p>', unsafe_allow_html=True)
+    # Check for TURN server credentials in HF Space Secrets
+    turn_url = os.environ.get("TURN_URL")
+    turn_username = os.environ.get("TURN_USERNAME")
+    turn_credential = os.environ.get("TURN_CREDENTIAL")
+
+    if turn_url and turn_username and turn_credential:
+        ice_servers.append({
+            "urls": [turn_url],
+            "username": turn_username,
+            "credential": turn_credential,
+        })
+        # Also add TCP variant for restrictive firewalls
+        if "?" not in turn_url:
+            ice_servers.append({
+                "urls": [turn_url + "?transport=tcp"],
+                "username": turn_username,
+                "credential": turn_credential,
+            })
+
+    return ice_servers
+
+
+# ─── Title (native Streamlit) ────────────────────────────────
+st.title("🚀 EdgeGesture-HCI")
+st.caption("Real-Time Contactless Gesture Control for Space Missions | ISRO x MANIT Bhopal")
 
 # ─── Sidebar ──────────────────────────────────────────────────
 with st.sidebar:
-    st.header("⚙️ Settings")
-
-    st.divider()
-
-    # Gesture reference table
-    st.header("📋 Gesture Commands")
+    st.header("Gesture Commands")
     for gesture, command in GESTURE_TO_COMMAND.items():
         if gesture != "background":
             st.text(f"  {gesture:12s} -> {command}")
@@ -185,22 +155,10 @@ with st.sidebar:
 col_cam, col_info = st.columns([2, 1])
 
 with col_cam:
-    st.subheader("📷 Live Camera Feed")
+    st.subheader("Live Camera Feed")
     st.caption("Allow camera access when prompted by your browser.")
 
-    # WebRTC streamer — works on cloud!
-    # Multiple STUN servers help establish peer connection through diverse firewalls/NATs
-    RTC_CONFIGURATION = {
-        "iceServers": [
-            {"urls": ["stun:stun.l.google.com:19302"]},
-            {"urls": ["stun:stun1.l.google.com:19302"]},
-            {"urls": ["stun:stun2.l.google.com:19302"]},
-            {"urls": ["stun:stun3.l.google.com:19302"]},
-            {"urls": ["stun:stun4.l.google.com:19302"]},
-            {"urls": ["stun:stun.services.mozilla.com"]},
-            {"urls": ["stun:stun.ekiga.net"]},
-        ]
-    }
+    RTC_CONFIGURATION = {"iceServers": get_ice_servers()}
 
     ctx = webrtc_streamer(
         key="gesture-recognition",
@@ -212,14 +170,13 @@ with col_cam:
     )
 
 with col_info:
-    st.subheader("🎯 Detection")
+    st.subheader("Detection")
     gesture_placeholder = st.empty()
     command_placeholder = st.empty()
     finger_placeholder = st.empty()
     confidence_placeholder = st.empty()
 
 # ─── Live Info Updates ────────────────────────────────────────
-# Update the info panel while the stream is active
 if ctx.video_processor:
     import time
 
@@ -230,28 +187,14 @@ if ctx.video_processor:
             confidence = ctx.video_processor.confidence
             finger_states = ctx.video_processor.finger_states
 
-        # Update gesture display
         with col_info:
             if gesture != "background":
-                gesture_placeholder.markdown(
-                    f'<div class="gesture-box">'
-                    f'<div class="gesture-label">{gesture.upper()}</div>'
-                    f'<div class="command-text">{command}</div>'
-                    f'</div>',
-                    unsafe_allow_html=True
-                )
+                gesture_placeholder.success(f"**{gesture.upper()}** -> {command}")
             else:
-                gesture_placeholder.markdown(
-                    f'<div class="gesture-box">'
-                    f'<div class="status-idle">IDLE — No gesture detected</div>'
-                    f'</div>',
-                    unsafe_allow_html=True
-                )
+                gesture_placeholder.info("IDLE - No gesture detected")
 
-            # Show confidence
             confidence_placeholder.metric("Confidence", f"{confidence:.1f}%")
 
-            # Show finger states
             if finger_states:
                 fingers = ["Thumb", "Index", "Middle", "Ring", "Pinky"]
                 finger_text = " | ".join(
@@ -260,45 +203,28 @@ if ctx.video_processor:
                 )
                 finger_placeholder.caption(f"Fingers: {finger_text}")
 
-        time.sleep(0.1)  # Update 10 times per second
+        time.sleep(0.1)
 
-# ─── Info Section (when camera is not active) ─────────────────
+# ─── Info Section ─────────────────────────────────────────────
 st.divider()
 
 col1, col2, col3 = st.columns(3)
 
 with col1:
-    st.markdown("""
-    <div class="info-card">
-    <h4>🧠 Model</h4>
-    <p>CNN-GRU Hybrid Architecture<br>
-    91.72% Test Accuracy<br>
-    11 Gesture Classes<br>
-    ~4MB Model Size</p>
-    </div>
-    """, unsafe_allow_html=True)
+    st.subheader("Model")
+    st.write("CNN-GRU Hybrid Architecture")
+    st.write("91.72% Test Accuracy")
+    st.write("11 Gesture Classes | ~4MB Model")
 
 with col2:
-    st.markdown("""
-    <div class="info-card">
-    <h4>🛡️ Robustness</h4>
-    <p>Trained with 12x augmentation:<br>
-    • Microgravity jitter<br>
-    • Scale variation<br>
-    • Fingertip occlusion</p>
-    </div>
-    """, unsafe_allow_html=True)
+    st.subheader("Robustness")
+    st.write("Trained with 12x augmentation:")
+    st.write("Microgravity jitter, Scale variation, Fingertip occlusion")
 
 with col3:
-    st.markdown("""
-    <div class="info-card">
-    <h4>🚀 Space Mission Ready</h4>
-    <p>Designed for ISRO missions:<br>
-    • Contactless control<br>
-    • Edge-deployable<br>
-    • Real-time at 30 FPS</p>
-    </div>
-    """, unsafe_allow_html=True)
+    st.subheader("Space Mission Ready")
+    st.write("Designed for ISRO missions:")
+    st.write("Contactless control, Edge-deployable, Real-time at 30 FPS")
 
 st.divider()
 st.caption("Built at MANIT Bhopal | ISRO-affiliated research project | CNN-GRU + MediaPipe")
