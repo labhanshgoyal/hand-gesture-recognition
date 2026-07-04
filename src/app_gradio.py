@@ -87,7 +87,6 @@ for g, c in GESTURE_TO_COMMAND.items():
 # ─── Gradio Interface ────────────────────────────────────────
 with gr.Blocks(
     title="EdgeGesture-HCI | Space Mission Gesture Control",
-    theme=gr.themes.Soft(primary_hue="green", neutral_hue="slate"),
 ) as demo:
 
     gr.Markdown(
@@ -105,7 +104,6 @@ with gr.Blocks(
                 sources=["webcam"],
                 streaming=True,
                 label="Live Camera Feed",
-                mirror_webcam=False,  # We handle mirroring in code
             )
 
         # Right: Results
