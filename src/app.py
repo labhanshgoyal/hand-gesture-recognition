@@ -35,13 +35,15 @@ print("[OK] Model and tracker loaded successfully.")
 
 # ─── Frame Processing ────────────────────────────────────────
 def process_frame(frame):
-    """Process a single webcam frame: detect hand -> classify -> annotate."""
+    """Process a single webcam frame: detect hand -> classify -> annotate.
+    Returns the same frame with landmarks + results drawn on it."""
     if frame is None:
-        return None, "No input", "N/A", 0.0
+        return frame
 
     # Convert RGB (Gradio) to BGR (OpenCV)
     img_bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
     img_bgr = cv2.flip(img_bgr, 1)  # Mirror
+    h, w = img_bgr.shape[:2]
 
     # Step 1: Detect hand landmarks
     results = tracker.process_frame(img_bgr)
@@ -62,19 +64,46 @@ def process_frame(frame):
     # Step 4: Draw landmarks on frame
     img_bgr = tracker.draw_landmarks(img_bgr, results)
 
-    # Step 5: Draw text overlay
-    color = (0, 255, 170) if gesture != "background" else (150, 150, 150)
-    cv2.putText(img_bgr, f"Gesture: {gesture}", (10, 40),
-                cv2.FONT_HERSHEY_SIMPLEX, 1.0, color, 2)
-    cv2.putText(img_bgr, f"Command: {command}", (10, 80),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (245, 200, 66), 2)
-    cv2.putText(img_bgr, f"Confidence: {confidence:.1f}%", (10, 115),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200, 200, 200), 1)
+    # Step 5: Draw results panel on the frame itself
+    # Semi-transparent dark background for text
+    overlay = img_bgr.copy()
+    cv2.rectangle(overlay, (0, 0), (w, 130), (15, 15, 15), -1)
+    cv2.addWeighted(overlay, 0.7, img_bgr, 0.3, 0, img_bgr)
 
-    # Convert back to RGB for Gradio output
-    img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+    # Gesture label
+    color = (0, 255, 170) if gesture != "background" else (100, 100, 100)
+    cv2.putText(img_bgr, f"Gesture: {gesture.upper()}", (15, 35),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.9, color, 2, cv2.LINE_AA)
 
-    return img_rgb, gesture.upper(), command, round(confidence, 1)
+    # Command
+    cv2.putText(img_bgr, f"Command: {command}", (15, 70),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (245, 200, 66), 2, cv2.LINE_AA)
+
+    # Confidence bar
+    cv2.putText(img_bgr, f"Confidence: {confidence:.1f}%", (15, 105),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200, 200, 200), 1, cv2.LINE_AA)
+    # Draw confidence bar
+    bar_x = 250
+    bar_w = 200
+    bar_fill = int(bar_w * confidence / 100)
+    cv2.rectangle(img_bgr, (bar_x, 90), (bar_x + bar_w, 110), (60, 60, 60), -1)
+    cv2.rectangle(img_bgr, (bar_x, 90), (bar_x + bar_fill, 110), color, -1)
+    cv2.rectangle(img_bgr, (bar_x, 90), (bar_x + bar_w, 110), (100, 100, 100), 1)
+
+    # Finger states
+    if landmarks is not None:
+        finger_states = tracker.get_finger_states(landmarks)
+        if finger_states:
+            fingers = ["T", "I", "M", "R", "P"]
+            finger_text = "  ".join(
+                f"{fingers[i]}:{'UP' if finger_states[i] else 'DN'}"
+                for i in range(5)
+            )
+            cv2.putText(img_bgr, finger_text, (bar_x + bar_w + 20, 105),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (180, 180, 180), 1, cv2.LINE_AA)
+
+    # Convert back to RGB for Gradio
+    return cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
 
 
 # ─── Gesture Command Table ───────────────────────────────────
@@ -85,80 +114,28 @@ for g, c in GESTURE_TO_COMMAND.items():
 
 
 # ─── Gradio Interface ────────────────────────────────────────
-with gr.Blocks(
-    title="EdgeGesture-HCI | Space Mission Gesture Control",
-) as demo:
+demo = gr.Interface(
+    fn=process_frame,
+    inputs=gr.Image(sources=["webcam"], streaming=True, label="EdgeGesture-HCI"),
+    outputs=gr.Image(label="Live Detection"),
+    live=True,
+    title="🚀 EdgeGesture-HCI",
+    description="**Real-Time Contactless Gesture Control for Space Missions** | ISRO x MANIT Bhopal | CNN-GRU Model | 91.72% Accuracy",
+    article=f"""
+### 📋 Gesture Commands
+{gesture_table}
 
-    gr.Markdown(
-        """
-        # 🚀 EdgeGesture-HCI
-        ### Real-Time Contactless Gesture Control for Space Missions
-        **ISRO x MANIT Bhopal** | CNN-GRU Model | 91.72% Accuracy | 11 Gesture Classes
-        """
-    )
+---
 
-    with gr.Row():
-        # Left: Webcam input
-        with gr.Column(scale=2):
-            input_webcam = gr.Image(
-                sources=["webcam"],
-                streaming=True,
-                label="Live Camera Feed",
-            )
+### 🧠 Model Details
+- **Architecture:** CNN-GRU Hybrid (3 Conv1D + 1 GRU) | **Accuracy:** 91.72% | **Classes:** 11 | **Size:** ~4MB
+- **Augmentation:** 12x (microgravity jitter, scale variation, fingertip occlusion)
+- **Designed for ISRO space missions** | Edge-deployable | MediaPipe 21-point hand landmarks
 
-        # Right: Results
-        with gr.Column(scale=1):
-            output_image = gr.Image(label="Processed Frame with Landmarks")
-            gesture_output = gr.Textbox(label="Detected Gesture", lines=1)
-            command_output = gr.Textbox(label="Spacecraft Command", lines=1)
-            confidence_output = gr.Number(label="Confidence (%)", precision=1)
-
-    # Wire up the streaming callback
-    input_webcam.stream(
-        fn=process_frame,
-        inputs=[input_webcam],
-        outputs=[output_image, gesture_output, command_output, confidence_output],
-    )
-
-    gr.Markdown("---")
-
-    with gr.Row():
-        with gr.Column():
-            gr.Markdown(
-                f"""
-                ### 📋 Gesture Commands
-                {gesture_table}
-                """
-            )
-        with gr.Column():
-            gr.Markdown(
-                """
-                ### 🧠 Model Details
-                - **Architecture:** CNN-GRU Hybrid (3 Conv1D + 1 GRU)
-                - **Test Accuracy:** 91.72%
-                - **Classes:** 11 gesture types
-                - **Model Size:** ~4MB
-                - **Augmentation:** 12x (jitter, scale, occlusion)
-                """
-            )
-        with gr.Column():
-            gr.Markdown(
-                """
-                ### 🚀 About
-                - Designed for ISRO space missions
-                - Contactless spacecraft control
-                - Edge-deployable on CPU hardware
-                - MediaPipe 21-point hand landmarks
-                - Adversarial robustness tested
-                """
-            )
-
-    gr.Markdown(
-        """
-        ---
-        *Built at MANIT Bhopal | ISRO-affiliated research project | [GitHub](https://github.com/labhanshgoyal/EdgeGesture-HCI)*
-        """
-    )
+---
+*Built at MANIT Bhopal | ISRO-affiliated research project | [GitHub](https://github.com/labhanshgoyal/EdgeGesture-HCI)*
+""",
+)
 
 
 # ─── Launch ──────────────────────────────────────────────────
