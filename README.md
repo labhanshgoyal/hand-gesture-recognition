@@ -3,9 +3,8 @@ title: EdgeGesture-HCI
 emoji: 🚀
 colorFrom: blue
 colorTo: green
-sdk: streamlit
-sdk_version: "1.58.0"
-app_file: src/app_cloud.py
+sdk: gradio
+app_file: src/app_gradio.py
 pinned: false
 ---
 
