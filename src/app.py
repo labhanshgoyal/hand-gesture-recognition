@@ -43,7 +43,6 @@ def process_frame(frame):
     # Convert RGB (Gradio) to BGR (OpenCV)
     img_bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
     img_bgr = cv2.flip(img_bgr, 1)  # Mirror
-    h, w = img_bgr.shape[:2]
 
     # Step 1: Detect hand landmarks
     results = tracker.process_frame(img_bgr)
@@ -64,43 +63,26 @@ def process_frame(frame):
     # Step 4: Draw landmarks on frame
     img_bgr = tracker.draw_landmarks(img_bgr, results)
 
-    # Step 5: Draw results panel on the frame itself
-    # Semi-transparent dark background for text
-    overlay = img_bgr.copy()
-    cv2.rectangle(overlay, (0, 0), (w, 130), (15, 15, 15), -1)
-    cv2.addWeighted(overlay, 0.7, img_bgr, 0.3, 0, img_bgr)
+    # Step 5: Clean overlay — large gesture label like reference image
+    if gesture != "background":
+        label = gesture.upper()
+        color = (0, 255, 200)  # Bright cyan-green
 
-    # Gesture label
-    color = (0, 255, 170) if gesture != "background" else (100, 100, 100)
-    cv2.putText(img_bgr, f"Gesture: {gesture.upper()}", (15, 35),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.9, color, 2, cv2.LINE_AA)
+        # Large bold gesture text with shadow for visibility
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        scale = 1.8
+        thickness = 4
+        cv2.putText(img_bgr, label, (22, 62), font, scale, (0, 0, 0), thickness + 3, cv2.LINE_AA)
+        cv2.putText(img_bgr, label, (20, 60), font, scale, color, thickness, cv2.LINE_AA)
 
-    # Command
-    cv2.putText(img_bgr, f"Command: {command}", (15, 70),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (245, 200, 66), 2, cv2.LINE_AA)
+        # Smaller command text below
+        cv2.putText(img_bgr, command, (22, 102), font, 0.8, (0, 0, 0), 3, cv2.LINE_AA)
+        cv2.putText(img_bgr, command, (20, 100), font, 0.8, (200, 200, 50), 2, cv2.LINE_AA)
 
-    # Confidence bar
-    cv2.putText(img_bgr, f"Confidence: {confidence:.1f}%", (15, 105),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200, 200, 200), 1, cv2.LINE_AA)
-    # Draw confidence bar
-    bar_x = 250
-    bar_w = 200
-    bar_fill = int(bar_w * confidence / 100)
-    cv2.rectangle(img_bgr, (bar_x, 90), (bar_x + bar_w, 110), (60, 60, 60), -1)
-    cv2.rectangle(img_bgr, (bar_x, 90), (bar_x + bar_fill, 110), color, -1)
-    cv2.rectangle(img_bgr, (bar_x, 90), (bar_x + bar_w, 110), (100, 100, 100), 1)
-
-    # Finger states
-    if landmarks is not None:
-        finger_states = tracker.get_finger_states(landmarks)
-        if finger_states:
-            fingers = ["T", "I", "M", "R", "P"]
-            finger_text = "  ".join(
-                f"{fingers[i]}:{'UP' if finger_states[i] else 'DN'}"
-                for i in range(5)
-            )
-            cv2.putText(img_bgr, finger_text, (bar_x + bar_w + 20, 105),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (180, 180, 180), 1, cv2.LINE_AA)
+        # Confidence
+        conf_text = f"{confidence:.0f}%"
+        cv2.putText(img_bgr, conf_text, (22, 137), font, 0.7, (0, 0, 0), 3, cv2.LINE_AA)
+        cv2.putText(img_bgr, conf_text, (20, 135), font, 0.7, (200, 200, 200), 2, cv2.LINE_AA)
 
     # Convert back to RGB for Gradio
     return cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
