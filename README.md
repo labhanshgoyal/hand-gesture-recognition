@@ -285,19 +285,6 @@ The model is tested under 5 simulated space conditions:
 | **Scikit-learn** | Label encoding, metrics |
 | **Matplotlib** | Research paper figure generation |
 
----
-
-## Team
-
-<!-- UPDATE: Add your actual team member names -->
-
-| Member | Role |
-|--------|------|
-| **Member 1** | Preprocessing & Model Training |
-| **Member 2** | Adversarial Engine & Robustness Testing |
-| **Member 3** | Spacecraft UI & Metrics Dashboard |
-| **Member 4** | Research Paper & Documentation |
-
 **Institution:** Maulana Azad National Institute of Technology (MANIT), Bhopal
 **Affiliated with:** Indian Space Research Organisation (ISRO)
 
